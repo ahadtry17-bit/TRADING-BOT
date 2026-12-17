@@ -141,7 +141,7 @@ class Engine:
         start = float(self.store.kv_get("start_equity", st["equity"]) or st["equity"])
         pend = self.tg.pending
         return dict(
-            mode="TESTNET" if C.TESTNET else "LIVE", status=self.status(), halt=self.halt_reason(),
+            mode=C.MODE, status=self.status(), halt=self.halt_reason(),
             wallet=round(st["wallet"], 2), available=round(st["available"], 2), upnl=round(st["upnl"], 2),
             equity=round(st["equity"], 2), start_equity=round(start, 2), total_pnl=round(st["equity"] - start, 2),
             today_pnl=self.store.stats(day_start_ms())["total_pnl"],
@@ -522,7 +522,7 @@ class Engine:
                     "Main pehle loss/profit aur sahi-galat bataunga, phir aap Haan/Nahi dabao.\n"
                     "Baqi kuch bhi likho - main Roman Urdu mein jawab dunga.")
         if low in ("/status", "/pnl"):
-            return f"{C.BOT_NAME} [{self.status()}] {'TESTNET' if C.TESTNET else 'LIVE'}\n" + self.report()
+            return f"{C.BOT_NAME} [{self.status()}] {C.MODE}\n" + self.report()
         if low == "/positions":
             s = self.snapshot()["positions"]
             return "\n".join(f"{p['side']} {COIN(p['symbol'])} {p['lev']}x entry {p['entry']} "
@@ -558,7 +558,7 @@ class Engine:
     # ───────── main loop ─────────
     def run(self):
         threading.Thread(target=self.watchdog_loop, daemon=True).start()
-        self.say(C.BOT_NAME, f"Salam Boss! {'TESTNET' if C.TESTNET else 'LIVE'} par ready. Market dekh raha hoon. "
+        self.say(C.BOT_NAME, f"Salam Boss! {C.MODE} par ready. Market dekh raha hoon. "
                              "Kuch poochna ho to neeche chat mein likho.")
         while self.running:
             try:

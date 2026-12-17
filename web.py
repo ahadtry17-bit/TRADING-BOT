@@ -24,7 +24,9 @@ ICON = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><li
 def _page():
     try:
         with open(os.path.join(HERE, "ui.html"), encoding="utf-8") as f:
-            return f.read()
+            html = f.read()
+        import config as C
+        return html.replace("const PAIRS=['BTCUSDT','ETHUSDT','SOLUSDT'];", "const PAIRS=" + json.dumps(list(C.ALLOWED_PAIRS)) + ";")
     except Exception:
         return "<h3 style='font-family:sans-serif;color:#fff;background:#000;padding:20px'>ui.html file missing - GitHub par ui.html bhi upload karo</h3>"
 
@@ -85,7 +87,8 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         path, q = u.path, parse_qs(u.query)
         if path == "/health":
-            return self._send(200, "ok", "text/plain")
+            import config as C
+            return self._send(200, "ok " + C.VERSION + " mode=" + C.MODE + " pairs=" + ",".join(C.ALLOWED_PAIRS), "text/plain")
         if path == "/manifest.json":
             return self._send(200, MANIFEST, "application/manifest+json")
         if path == "/icon.svg":

@@ -23,10 +23,30 @@ BOT_NAME = "ClaudeBot"
 MAX_LEVERAGE = 5
 STOP_LOSS_PCT = 5.0          # price move against entry
 TRADE_PCT = 5.0              # % of wallet balance used as margin per trade
-ALLOWED_PAIRS = ("BTCUSDT", "ETHUSDT", "SOLUSDT")
+VERSION = "2026-12-17-demo-coins"
+
+
+def _pairs():
+    raw = os.environ.get("PAIRS", "BTC,ETH,SOL")
+    out = []
+    for t in raw.replace(";", ",").split(","):
+        t = t.strip().upper()
+        if not t:
+            continue
+        t = t if t.endswith("USDT") else t + "USDT"
+        if t.isalnum() and t not in out:
+            out.append(t)
+    return tuple(out[:12]) or ("BTCUSDT", "ETHUSDT", "SOLUSDT")
+
+
+ALLOWED_PAIRS = _pairs()   # Boss chooses coins via PAIRS variable (max 12); leverage/SL rules stay fixed
 
 # ───────── Exchange ─────────
 TESTNET = _b("TESTNET", True)
+DEMO = _b("DEMO", False)  # Binance Demo Trading (demo.binance.com) keys
+if DEMO:
+    TESTNET = False
+MODE = "DEMO" if DEMO else ("TESTNET" if TESTNET else "LIVE")
 CONFIRM_LIVE = os.getenv("CONFIRM_LIVE", "")
 API_KEY = os.getenv("BINANCE_API_KEY", "")
 API_SECRET = os.getenv("BINANCE_API_SECRET", "")
@@ -84,7 +104,7 @@ def validate():
     p = []
     if not API_KEY or not API_SECRET:
         p.append("BINANCE_API_KEY / BINANCE_API_SECRET missing")
-    if not TESTNET and CONFIRM_LIVE != "YES_I_ACCEPT_RISK":
+    if MODE == "LIVE" and CONFIRM_LIVE != "YES_I_ACCEPT_RISK":
         p.append("TESTNET=false needs CONFIRM_LIVE=YES_I_ACCEPT_RISK (real money!)")
     if TP_PCT <= TRAIL_ACTIVATE_PCT:
         p.append("TAKE_PROFIT_PCT must be bigger than TRAIL_ACTIVATE_PCT")

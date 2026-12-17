@@ -21,6 +21,15 @@ def _coin(tokens):
                 if (k.isascii() and (t == k or t == k + "usdt" or (len(k) > 3 and t.startswith(k)))) or \
                         (not k.isascii() and k in t):
                     return sym
+    try:
+        import config as C
+        for t in tokens:
+            b = t.upper()
+            b = b[:-4] if b.endswith("USDT") and len(b) > 4 else b
+            if b.isascii() and b.isalnum() and (b + "USDT") in C.ALLOWED_PAIRS:
+                return b + "USDT"
+    except Exception:
+        pass
     return None
 
 
@@ -51,11 +60,11 @@ def parse(text):
             return dict(action="CLOSE", sym=sym)
         if allw:
             return dict(action="CLOSEALL")
-        return dict(action="ASK", why="Kaunsa coin band karun? (BTC / ETH / SOL, ya 'sab band karo')")
+        return dict(action="ASK", why="Kaunsa coin band karun? (coin ka naam, ya 'sab band karo')")
     if buy == sell:            # neither, or both (ambiguous)
         return None
     if not sym:
-        return dict(action="ASK", why="Kaunsa coin? BTC, ETH ya SOL likho.")
+        return dict(action="ASK", why="Kaunsa coin? Coin ka naam likho (jaise BTC, ETH, SOL).")
 
     m = re.search(r"(\d{1,3})\s*[x×]", low) or re.search(r"(?:lev(?:erage)?|लेवरेज|लीवरेज)\s*(\d{1,3})", low)
     lev = int(m.group(1)) if m else None

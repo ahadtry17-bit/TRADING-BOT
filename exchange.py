@@ -12,7 +12,14 @@ def floor_to(value, step):
 class Exchange:
     def __init__(self):
         from binance.client import Client
-        self.c = Client(C.API_KEY, C.API_SECRET, testnet=C.TESTNET)
+        try:
+            self.c = Client(C.API_KEY, C.API_SECRET, testnet=C.TESTNET, ping=False)
+        except TypeError:
+            self.c = Client(C.API_KEY, C.API_SECRET, testnet=C.TESTNET)
+        if C.DEMO:  # Binance Demo Trading endpoints
+            self.c.FUTURES_URL = "https://demo-fapi.binance.com/fapi"
+            self.c.FUTURES_DATA_URL = "https://demo-fapi.binance.com/futures/data"
+            self.c.API_URL = "https://demo-api.binance.com/api"
         self.f = {}
         for s in self.c.futures_exchange_info()["symbols"]:
             if s["symbol"] in C.ALLOWED_PAIRS:

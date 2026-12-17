@@ -14,7 +14,8 @@ Purane version mein `bot` naam ka folder tha jo mobile se upload nahi hua. Ab fo
 |---|---|
 | `BINANCE_API_KEY` | testnet key |
 | `BINANCE_API_SECRET` | testnet secret |
-| `TESTNET` | `true` |
+| `TESTNET` | `true` (agar key testnet.binancefuture.com ki hai) |
+| `DEMO` | `true` (agar key demo.binance.com ki hai; tab `TESTNET` ko `false` kar do, `CONFIRM_LIVE` ki zaroorat nahi) |
 | `DASHBOARD_PASSWORD` | apna password |
 
 Phir **Settings -> Networking -> Generate Domain** karo. Wahi dashboard hai (user: `boss`).
