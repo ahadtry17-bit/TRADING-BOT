@@ -52,7 +52,7 @@ class Exchange:
         raw = self.c.futures_klines(symbol=sym, interval=interval, limit=limit)[:-1]  # drop forming candle
         return dict(t=[int(x[0]) for x in raw], o=[float(x[1]) for x in raw],
                     h=[float(x[2]) for x in raw], l=[float(x[3]) for x in raw],
-                    c=[float(x[4]) for x in raw])
+                    c=[float(x[4]) for x in raw], v=[float(x[5]) for x in raw])
 
     def realized_since(self, sym, since_ms):
         """Net realized PnL (after fees) of fills since since_ms. None if unavailable."""

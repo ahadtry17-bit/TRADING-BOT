@@ -5,7 +5,7 @@ Is version mein **koi folder nahi** - saari files ek hi jagah hain. Isi liye Git
 ## Railway error ka hal: "No module named 'bot'"
 Purane version mein `bot` naam ka folder tha jo mobile se upload nahi hua. Ab folder hai hi nahi.
 1. GitHub repo kholo -> purani files delete karo (ya naya repo banao).
-2. **Add file -> Upload files** -> is zip ki **saari files ek saath** chuno (`main.py`, `Dockerfile`, `railway.json`, `requirements.txt`, `config.py`, `engine.py`, `strategy.py`, `exchange.py`, `store.py`, `risk.py`, `channel.py`, `intent.py`, `ai.py`, `web.py`, `backtest.py`) -> **Commit changes**.
+2. **Add file -> Upload files** -> is zip ki **saari files ek saath** chuno (`main.py`, `Dockerfile`, `railway.json`, `requirements.txt`, `config.py`, `engine.py`, `strategy.py`, `exchange.py`, `store.py`, `risk.py`, `channel.py`, `intent.py`, `ai.py`, `web.py`, `backtest.py`, **`ui.html`**) -> **Commit changes**. `ui.html` ke baghair dashboard nahi khulega.
 3. Railway khud dobara deploy karega. Logs mein `AI: ...` wali line aani chahiye.
 4. Agar phir bhi wahi error aaye: Railway -> Service -> Settings -> **Root Directory** khali rakho.
 
@@ -19,6 +19,16 @@ Purane version mein `bot` naam ka folder tha jo mobile se upload nahi hua. Ab fo
 
 Phir **Settings -> Networking -> Generate Domain** karo. Wahi dashboard hai (user: `boss`).
 Region: Singapore ya Europe. Volume: mount path `/data`.
+
+## Naya dashboard (Binance jaisa look)
+- Flat design, kala + peela (Binance style), SVG icons, koi emoji/cartoon nahi. **ui.html file GitHub par zaroor upload karo** (warna dashboard nahi khulega).
+- **5 tabs**: Home (balance, Markets, positions), **Futures** (candle chart, 1m-4h, leverage slider 1-5x, order panel: margin/size/SL/TP/liquidation, Long/Short), **Coach** (bara live chat + mic), Orders (positions + history), Risk (meters, rules, log).
+- **Salah (coach)**: "Salah lo: kya karun?" ya chat mein "salah do" likho. Bot har position ka haal, SL/TP tak kitna loss/faida, trend ulta ho to warning, aur naye setup ka max loss/gain batata hai. Khud bhi warning bhejta hai (SL ke qareeb, profit bachao, trend palta, loss-streak, daily target).
+- Daily target: Variable `DAILY_TARGET_PCT` (default 2). Target poora ho to bot rukne ki salah deta hai.
+- **Live**: har 2 second mein khud update. **Permission**: Haan/Nahi sheet, vibration + beep.
+- Salah indicators ka andaza hai, profit ki guarantee nahi.
+- **Home screen par add karo**: Chrome menu -> Add to Home screen.
+- Mic Chrome mein chalta hai (Hindi/Urdu/English choose karo).
 
 ## Chat se trade (aap bolo, bot kare)
 Dashboard ke chat mein likho (Roman Urdu / English / Hindi sab chalta hai):

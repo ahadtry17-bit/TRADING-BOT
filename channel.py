@@ -11,14 +11,17 @@ class WebChannel:
     enabled = True
 
     def __init__(self):
-        self.messages = deque(maxlen=120)     # (time, who, text)
+        self.messages = deque(maxlen=200)     # (id, epoch_seconds, who, text)
+        self.total = 0
         self.pending = None                   # dict(q, deadline)
         self._ev = None
         self._answer = None
         self.lock = threading.Lock()
 
     def _add(self, who, text):
-        self.messages.append((time.strftime("%H:%M:%S"), who, text))
+        with self.lock:
+            self.total += 1
+            self.messages.append((self.total, round(time.time(), 1), who, text))
 
     def send(self, text):
         self._add("ClaudeBot", text)

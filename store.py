@@ -15,6 +15,7 @@ class Store:
                 entry REAL, exit REAL, pnl REAL, opened_ms INTEGER, closed_ms INTEGER,
                 open_reason TEXT, close_reason TEXT, status TEXT)""")
             self.db.execute("CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT)")
+            self.db.execute("CREATE TABLE IF NOT EXISTS equity(ts INTEGER, v REAL)")
             self.db.commit()
 
     def _q(self, sql, args=()):
@@ -30,6 +31,19 @@ class Store:
 
     def kv_set(self, k, v):
         self._q("INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, str(v)))
+
+    # ---- equity curve ----
+    def add_equity(self, v):
+        now = int(time.time())
+        self._q("INSERT INTO equity(ts,v) VALUES(?,?)", (now, v))
+        self._q("DELETE FROM equity WHERE ts<?", (now - 7 * 86400,))
+
+    def equity_series(self, max_points=160):
+        rows = [[r["ts"], r["v"]] for r in self._q("SELECT ts,v FROM equity ORDER BY ts")]
+        if len(rows) > max_points:
+            step = len(rows) / max_points
+            rows = [rows[int(i * step)] for i in range(max_points)] + [rows[-1]]
+        return rows
 
     # ---- trades ----
     def add_open(self, sym, side, qty, lev, entry, reason):

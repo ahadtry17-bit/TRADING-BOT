@@ -48,6 +48,7 @@ MAX_TRADES_PER_DAY = _i("MAX_TRADES_PER_DAY", 8)
 COOLDOWN_MIN = _i("COOLDOWN_MIN", 45)
 DAILY_LOSS_LIMIT_PCT = _f("DAILY_LOSS_LIMIT_PCT", 3.0)
 MAX_DRAWDOWN_PCT = _f("MAX_DRAWDOWN_PCT", 15.0)
+DAILY_TARGET_PCT = _f("DAILY_TARGET_PCT", 2.0)   # coach advises to protect profit when hit
 
 # ───────── Permission ─────────
 BIG_TRADE_USDT = _f("BIG_TRADE_USDT", 1500)

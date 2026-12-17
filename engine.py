@@ -9,6 +9,8 @@ from risk import Risk, day_start_ms, utc_day
 from strategy import analyze, exit_reason
 
 COIN = lambda s: s.replace("USDT", "")
+ADVICE_WORDS = ("salah", "salaah", "mashwara", "mashwaraa", "mashvara", "advice", "kya karun", "kya karu", "kya kare",
+                "सलाह", "मशवरा", "मशविरा", "क्या करूँ", "क्या करूं", "مشورہ", "صلاح", "کیا کروں")
 
 
 class Engine:
@@ -20,6 +22,10 @@ class Engine:
         self.paused = False
         self.daily_halt = None
         self.user_busy = False
+        self.thinking = 0
+        self.last_eq_ts = 0
+        self._chart_cache = {}
+        self.advised = {}
         self.last_candle = {}
         self.peaks = {}
         self.log = deque(maxlen=60)
@@ -28,9 +34,8 @@ class Engine:
 
     # ───────── helpers ─────────
     def say(self, who, msg):
-        line = (datetime.now().strftime("%H:%M:%S"), who, msg)
-        self.log.append(line)
-        print(f"[{line[0]}] {who}: {msg}", flush=True)
+        self.log.append((round(time.time(), 1), who, msg))
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] {who}: {msg}", flush=True)
         if who == C.BOT_NAME:
             self.tg.send(msg)      # coach lines also appear in the dashboard chat
 
@@ -57,6 +62,9 @@ class Engine:
                               equity=equity, positions=pos, prices=prices, updated=time.time())
         if self.store.kv_get("start_equity") is None and equity > 0:
             self.store.kv_set("start_equity", equity)
+        if equity > 0 and time.time() - self.last_eq_ts >= 60:
+            self.last_eq_ts = time.time()
+            self.store.add_equity(round(equity, 2))
         today = utc_day()
         if self.store.kv_get("day") != today:
             if self.store.kv_get("day"):
@@ -104,6 +112,9 @@ class Engine:
         word = "FAIDA" if pnl > 0 else "NUKSAN"
         msg = f"{COIN(sym)} band: {reason} | {word} {pnl:+.2f} USDT"
         self.say(C.BOT_NAME, "Boss, " + msg)
+        if pnl < 0 and self.loss_streak() >= 2:
+            self.say(C.BOT_NAME, f"Boss, lagataar {self.loss_streak()} loss ho gaye. Meri salah: thoda ruko, "
+                                 "bazaar ko samjho, aur size mat barhao. '/salah' likho to poori tasveer bataunga.")
 
     # ───────── reports ─────────
     def report(self):
@@ -117,25 +128,63 @@ class Engine:
                 f"profit factor {pf if pf is not None else '-'}\n"
                 f"Open unrealized: {st['upnl']:+.2f}")
 
-    def snapshot(self):
+    def _positions_view(self):
+        out = []
+        for p in self.state["positions"]:
+            mv = (p["mark"] - p["entry"]) / p["entry"] * 100 * (1 if p["amt"] > 0 else -1)
+            out.append(dict(p, side="LONG" if p["amt"] > 0 else "SHORT", move_pct=round(mv, 2)))
+        return out
+
+    def live(self, since=0):
+        """Light payload pushed to the dashboard every ~2s."""
         st = self.state
         start = float(self.store.kv_get("start_equity", st["equity"]) or st["equity"])
-        pos = []
-        for p in st["positions"]:
-            mv = (p["mark"] - p["entry"]) / p["entry"] * 100 * (1 if p["amt"] > 0 else -1)
-            pos.append(dict(p, side="LONG" if p["amt"] > 0 else "SHORT", move_pct=round(mv, 2)))
+        pend = self.tg.pending
         return dict(
             mode="TESTNET" if C.TESTNET else "LIVE", status=self.status(), halt=self.halt_reason(),
             wallet=round(st["wallet"], 2), available=round(st["available"], 2), upnl=round(st["upnl"], 2),
             equity=round(st["equity"], 2), start_equity=round(start, 2), total_pnl=round(st["equity"] - start, 2),
-            today_pnl=self.store.stats(day_start_ms())["total_pnl"], stats=self.store.stats(),
-            positions=pos, prices=st["prices"], signals=st["signals"], recent=self.store.recent(15),
-            log=list(self.log)[-25:], updated=st["updated"],
-            chat=list(self.tg.messages)[-60:],
-            pending=(dict(q=self.tg.pending["q"], left=max(0, int(self.tg.pending["deadline"] - time.time())))
-                     if self.tg.pending else None),
-            rules=dict(max_leverage=C.MAX_LEVERAGE, leverage=C.LEVERAGE, stop_loss=C.STOP_LOSS_PCT,
-                       per_trade=C.TRADE_PCT, take_profit=C.TP_PCT, pairs=[COIN(p) for p in C.ALLOWED_PAIRS]))
+            today_pnl=self.store.stats(day_start_ms())["total_pnl"],
+            positions=self._positions_view(), prices=st["prices"], updated=st["updated"],
+            thinking=self.thinking > 0 or self.user_busy,
+            chat=[m for m in list(self.tg.messages) if m[0] > since][-80:],
+            pending=(dict(q=pend["q"], left=max(0, int(pend["deadline"] - time.time()))) if pend else None))
+
+    def chart(self, sym, interval="15m", limit=90):
+        """Candles for the Futures screen (cached 12s so many viewers don't hammer Binance)."""
+        if sym not in C.ALLOWED_PAIRS or interval not in ("1m", "5m", "15m", "1h", "4h"):
+            return None
+        limit = max(20, min(int(limit), 200))
+        key, now = (sym, interval, limit), time.time()
+        hit = self._chart_cache.get(key)
+        if hit and now - hit[0] < 12:
+            return hit[1]
+        k = self.ex.klines(sym, interval, limit + 1)
+        n = len(k["c"])
+        out = dict(symbol=sym, interval=interval, t=k["t"][-limit:], o=k["o"][-limit:], h=k["h"][-limit:],
+                   l=k["l"][-limit:], c=k["c"][-limit:], v=(k.get("v") or [0] * n)[-limit:])
+        self._chart_cache[key] = (now, out)
+        return out
+
+    def risk_view(self):
+        st = self.state
+        start = float(self.store.kv_get("start_equity", st["equity"]) or st["equity"])
+        ds = float(self.store.kv_get("day_start_equity", st["equity"]) or st["equity"])
+        eq = st["equity"]
+        return dict(
+            daily_loss=round(max(0.0, ds - eq) / ds * 100, 2) if ds else 0.0, daily_limit=C.DAILY_LOSS_LIMIT_PCT,
+            drawdown=round(max(0.0, start - eq) / start * 100, 2) if start else 0.0, max_drawdown=C.MAX_DRAWDOWN_PCT,
+            trades_today=self.store.opened_since(day_start_ms()), max_trades=C.MAX_TRADES_PER_DAY,
+            open_count=len(st["positions"]), max_open=C.MAX_OPEN_POSITIONS)
+
+    def snapshot(self):
+        d = self.live(0)
+        d.update(stats=self.store.stats(), signals=self.state["signals"], recent=self.store.recent(30),
+                 log=list(self.log)[-30:], equity_hist=self.store.equity_series(), risk=self.risk_view(),
+                 ai=(self.brain.provider + " / " + self.brain.name) if self.brain else None,
+                 rules=dict(max_leverage=C.MAX_LEVERAGE, leverage=C.LEVERAGE, stop_loss=C.STOP_LOSS_PCT,
+                            per_trade=C.TRADE_PCT, take_profit=C.TP_PCT, pairs=[COIN(p) for p in C.ALLOWED_PAIRS]))
+        return d
 
     # ───────── scanning & opening ─────────
     def scan(self):
@@ -213,7 +262,7 @@ class Engine:
                 self.refresh()   # so the next pair in this scan sees the new position (max-positions rule)
             except Exception:
                 pass
-        self.say(C.BOT_NAME, f"Done Boss! {sig_side} {COIN(sym)} qty {qty} @ {entry} ({lev}x, SL -{C.STOP_LOSS_PCT}%, "
+        self.say(C.BOT_NAME, f"Done Boss! {sig_side} {COIN(sym)} qty {qty} @ {f'{entry:,.4f}'.rstrip('0').rstrip('.')} ({lev}x, SL -{C.STOP_LOSS_PCT}%, "
                              f"TP +{C.TP_PCT}%). " + " | ".join(notes))
         return True
 
@@ -247,12 +296,12 @@ class Engine:
             sig = analyze(k["h"], k["l"], k["c"])
             want = 1 if sig_side == "LONG" else -1
             if sig["score"] * want > 0 and sig["htf"] == want:
-                verdict = f"✅ SAHI lag raha hai: trend aur indicators saath hain (score {sig['score']})."
+                verdict = f"SAHI lag raha hai: trend aur indicators saath hain (score {sig['score']})."
             elif sig["score"] * want < 0 and sig["htf"] == -want:
-                verdict = (f"❌ GALAT lag raha hai: market ulta chal raha hai (score {sig['score']}, "
+                verdict = (f"GALAT lag raha hai: market ulta chal raha hai (score {sig['score']}, "
                            f"1h trend {'upar' if sig['htf'] == 1 else 'neeche'}). Risk zyada hai.")
             else:
-                verdict = f"⚠️ Saaf nahi, risky: indicators mixed hain (score {sig['score']}, RSI {sig['rsi']})."
+                verdict = f"Saaf nahi, risky: indicators mixed hain (score {sig['score']}, RSI {sig['rsi']})."
             if sig["atr_pct"] > C.MAX_ATR_PCT:
                 verdict += " Market bohat tez hil raha hai."
             ds = float(self.store.kv_get("day_start_equity", equity) or equity)
@@ -297,6 +346,120 @@ class Engine:
         threading.Thread(target=self._user_trade, args=(it,), daemon=True).start()
         return None
 
+    # ───────── coach: salah, warnings, profit protection ─────────
+    def _view(self, sym):
+        k = self.ex.klines(sym, C.INTERVAL, 400)
+        return analyze(k["h"], k["l"], k["c"])
+
+    def loss_streak(self):
+        n = 0
+        for t in self.store.recent(10):
+            if t["status"] != "CLOSED":
+                continue
+            if (t["pnl"] or 0) < 0:
+                n += 1
+            else:
+                break
+        return n
+
+    def advice(self):
+        """Plain-language advice from live data. Rule based (works without AI). Not a profit guarantee."""
+        st = self.state
+        eq = st["equity"]
+        ds = float(self.store.kv_get("day_start_equity", eq) or eq)
+        today = self.store.stats(day_start_ms())["total_pnl"]
+        room = max(0.0, ds * C.DAILY_LOSS_LIMIT_PCT / 100 - max(0.0, ds - eq))
+        L = ["Boss, meri salah (indicators ka andaza hai, profit ki guarantee nahi):",
+             f"Aaj PNL {today:+.2f} USDT. Aaj ka loss budget bacha ~{room:,.0f} USDT."]
+        if self.halt_reason():
+            L.append(f"Bot abhi ruka hua hai: {self.halt_reason()}")
+        if self.loss_streak() >= 2:
+            L.append(f"Lagataar {self.loss_streak()} loss aaye. Thoda break lo, size mat barhao, bhaari trade se bacho.")
+        sigs = {}
+        for sym in C.ALLOWED_PAIRS:
+            try:
+                sigs[sym] = self._view(sym)
+            except Exception:
+                pass
+        held = set()
+        for p in self._positions_view():
+            sym, mv, d = p["symbol"], p["move_pct"], (1 if p["side"] == "LONG" else -1)
+            held.add(sym)
+            sig = sigs.get(sym)
+            notional = abs(p["amt"]) * p["entry"]
+            to_sl, to_tp = max(0.0, notional * (C.STOP_LOSS_PCT + mv) / 100), max(0.0, notional * (C.TP_PCT - mv) / 100)
+            against = bool(sig) and sig["score"] * d < 0 and sig["htf"] == -d
+            agree = bool(sig) and sig["score"] * d > 0 and sig["htf"] == d
+            coin = COIN(sym)
+            if mv <= -3:
+                tip = f"SL ke bohot qareeb hai. Aur nuksan na sehna ho to '{coin} band karo' likho."
+            elif against and mv < 0:
+                tip = f"Trend ulta ho gaya aur trade nuksan mein hai. Meri salah: '{coin} band karo'."
+            elif against:
+                tip = "Trend ulta ho raha hai. Jo profit hai use bachane ke liye band karna theek rahega."
+            elif mv >= C.TRAIL_ACTIVATE_PCT:
+                tip = "Achha profit hai. Trailing stop profit lock kar raha hai; chaho to abhi book kar lo."
+            elif agree:
+                tip = "Trend saath hai. Rukho, bot SL/TP sambhal raha hai."
+            else:
+                tip = "Market mixed hai. Rukho aur dekho, SL laga hua hai."
+            L.append(f"{coin} {p['side']} {p['lev']}x: PNL {p['upnl']:+.2f} ({mv:+.2f}%). SL tak ~{to_sl:,.0f} USDT "
+                     f"ka nuksan, TP tak ~{to_tp:,.0f} USDT ka faida. {tip}")
+        if not held:
+            L.append("Abhi koi position khuli nahi.")
+        found = False
+        for sym, sig in sigs.items():
+            if sym in held or not sig["side"]:
+                continue
+            found = True
+            margin = self.risk.margin(st["wallet"], st["available"])
+            notional = margin * C.LEVERAGE
+            L.append(f"{COIN(sym)} {sig['side']} setup bana hai (score {sig['score']}). Lena ho to "
+                     f"'{COIN(sym)} {sig['side'].lower()} {C.LEVERAGE}x' likho. Max loss ~{notional * C.STOP_LOSS_PCT / 100:,.0f} USDT, "
+                     f"TP par ~{notional * C.TP_PCT / 100:,.0f} USDT.")
+        if not found:
+            L.append("Naye trade ke liye saaf setup nahi. Intezar karna abhi sabse behtar salah hai.")
+        L.append("Yaad rakho: har trade mein SL -5% laga hai, aur main aapke saath nazar rakh raha hoon.")
+        return "\n".join(L)
+
+    def watch_positions(self):
+        """Proactive warnings/tips about open positions and the day (rate limited)."""
+        now = time.time()
+
+        def once(key, gap, msg):
+            if now - self.advised.get(key, 0) > gap:
+                self.advised[key] = now
+                self.say(C.BOT_NAME, msg)
+
+        for p in self._positions_view():
+            sym, mv, d = p["symbol"], p["move_pct"], (1 if p["side"] == "LONG" else -1)
+            coin = COIN(sym)
+            notional = abs(p["amt"]) * p["entry"]
+            left = max(0.0, notional * (C.STOP_LOSS_PCT + mv) / 100)
+            if mv <= -3:
+                once((sym, "sl"), 900, f"Boss khabardar! {coin} {mv:+.2f}% par hai, SL ke qareeb. SL tak ~{left:,.0f} USDT "
+                                       f"ka nuksan baqi. Band karna ho to '{coin} band karo' likho.")
+            if mv >= C.TP_PCT * 0.7:
+                once((sym, "tp"), 900, f"Boss {coin} TP ke bohot qareeb hai ({mv:+.2f}%). Profit book karna chaho to "
+                                       f"'{coin} band karo'.")
+            elif mv >= C.TRAIL_ACTIVATE_PCT:
+                once((sym, "profit"), 900, f"Boss {coin} {mv:+.2f}% profit mein hai. Trailing stop chalu hai, profit lock ho raha hai.")
+            if now - self.advised.get((sym, "trendchk"), 0) > 300:
+                self.advised[(sym, "trendchk")] = now
+                try:
+                    sig = self._view(sym)
+                    if sig["score"] * d < 0 and sig["htf"] == -d:
+                        once((sym, "flip"), 1800, f"Boss, {coin} ka trend aapke khilaf ho raha hai (score {sig['score']}). "
+                                                  f"Mera mashwara: '{coin} band karo' ya dhyan se dekho.")
+                except Exception:
+                    pass
+        ds = float(self.store.kv_get("day_start_equity", self.state["equity"]) or self.state["equity"])
+        today = self.store.stats(day_start_ms())["total_pnl"]
+        if ds and today >= ds * C.DAILY_TARGET_PCT / 100 and self.store.kv_get("target_day") != utc_day():
+            self.store.kv_set("target_day", utc_day())
+            self.say(C.BOT_NAME, f"Mubarak Boss! Aaj ka target ({C.DAILY_TARGET_PCT}%) poora: {today:+.2f} USDT. "
+                                 "Meri salah: ab naye bade trade na lo, profit bachao. Chaho to /pause likho.")
+
     # ───────── safety net ─────────
     def watchdog_loop(self):
         while self.running:
@@ -340,10 +503,13 @@ class Engine:
         if self.tg.pending and low in (YES | NO):
             self.tg.answer(low in YES)
             return
+        self.thinking += 1
         try:
             reply = self.on_text(text)
         except Exception as e:
             reply = f"error: {str(e)[:120]}"
+        finally:
+            self.thinking -= 1
         if reply:
             self.tg.send(reply)
 
@@ -352,6 +518,7 @@ class Engine:
         if low in ("/start", "/help"):
             return ("Commands: /status /pnl /positions /pause /resume /closeall /unhalt\n"
                     "Trade ka hukm: 'BTC long 3x', 'ETH short', 'SOL band karo', 'sab band karo'.\n"
+                    "Salah ke liye: 'salah do' ya /salah - main har position aur market par mashwara dunga.\n"
                     "Main pehle loss/profit aur sahi-galat bataunga, phir aap Haan/Nahi dabao.\n"
                     "Baqi kuch bhi likho - main Roman Urdu mein jawab dunga.")
         if low in ("/status", "/pnl"):
@@ -377,6 +544,8 @@ class Engine:
             return self.on_text("/pause")
         if low in ("resume", "chalu karo", "start karo"):
             return self.on_text("/resume")
+        if low in ("/salah", "/advice") or any(w in low for w in ADVICE_WORDS):
+            return self.advice()
         from intent import parse
         it = parse(text)
         if it:
@@ -398,6 +567,7 @@ class Engine:
                     self.reconcile()
                 if not self.paused and not self.halt_reason():
                     self.scan()
+                self.watch_positions()
             except Exception as e:
                 self.say("ERR", str(e)[:200])
             time.sleep(C.SCAN_SECONDS)
